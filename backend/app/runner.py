@@ -109,7 +109,8 @@ class Run:
         self.finished: float | None = None
         self.trials = [
             {"index": i, "workers": n, "cpu_threads": cfg["cpu_threads"], "status": "pending",
-             "startup": {}, "iterations": [], "restarts": 0}
+             "startup": {"model_prepare_ms": None, "pool_ready_ms": None, "workers": []},
+             "iterations": [], "restarts": 0}
             for i, n in enumerate(sweep or [cfg["workers"]])
         ]
         self.records: list[dict] = []
@@ -431,7 +432,7 @@ class RunManager:
 
     def _run_iteration(self, run, trial, pool, it, files, sizes, gt, startup_workers) -> None:
         info = {"index": it, "files": len(files), "done": 0, "failed": 0, "wall_ms": None,
-                "started": time.time()}
+                "started": time.time(), "ended": None}
         trial["iterations"].append(info)
         t0 = time.time()
         pending = deque((i, str(p)) for i, (_, p) in enumerate(files))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import csv
 import hmac
 import io
@@ -241,9 +242,10 @@ def get_run(run_id: str, since: int = 0):
     lock = getattr(run, "lock", None)
     if lock:
         with lock:
-            data = run.full()
-            records = list(run.records[since:])
-            samples = list(data["samples"])
+            # Deep-copy the mutable parts so serialisation never races the runner thread.
+            data = copy.deepcopy({k: v for k, v in run.full().items() if k not in ("records", "samples")})
+            records = copy.deepcopy(run.records[since:])
+            samples = list(run.samples)
     else:
         data = run.full()
         records = run.records[since:]

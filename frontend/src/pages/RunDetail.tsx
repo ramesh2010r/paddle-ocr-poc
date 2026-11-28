@@ -31,9 +31,14 @@ export default function RunDetail({ id }: { id: string }) {
           since.current = r.records_since + r.records.length;
         }
         setRun(r);
+        setErr("");
         if (ACTIVE.has(r.status)) timer = setTimeout(tick, 1000);
       } catch (e) {
-        if (!stop) setErr((e as Error).message);
+        if (stop) return;
+        const status = (e as { status?: number }).status;
+        setErr((e as Error).message);
+        // Keep polling through transient failures (server restart, network blip); stop on 404/401.
+        if (status !== 404 && status !== 401) timer = setTimeout(tick, 3000);
       }
     };
     tick();
@@ -46,8 +51,7 @@ export default function RunDetail({ id }: { id: string }) {
     if (running >= 0 && ACTIVE.has(run.status)) setTrialIdx(running);
   }, [run?.trials.map((t) => t.status).join(), run?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (err) return <div className="page"><p className="error">{err}</p></div>;
-  if (!run) return <div className="page"><p className="muted">Loading…</p></div>;
+  if (!run) return <div className="page">{err ? <p className="error">{err}</p> : <p className="muted">Loading…</p>}</div>;
 
   const totalJobs = run.files_planned * Number(run.testing.iterations) * run.trials.length;
   const active = ACTIVE.has(run.status);
@@ -70,6 +74,8 @@ export default function RunDetail({ id }: { id: string }) {
           <a className="button" href={`/api/runs/${encodeURIComponent(id)}/export.json`}>Export JSON</a>
         </div>
       </div>
+
+      {err && <p className="error small">Lost contact with the server ({err}). Retrying…</p>}
 
       {(active || run.error) && (
         <section className="card">
