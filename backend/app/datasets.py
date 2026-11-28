@@ -21,9 +21,32 @@ from .storage import DATASETS_DIR, IMPORT_DIR, read_json, safe_child, write_json
 
 MAX_FILES = int(os.environ.get("MAX_FILES_PER_DATASET", "2000"))
 MAX_FILE_BYTES = int(float(os.environ.get("MAX_FILE_MB", "50")) * 1024 * 1024)
+PREFERRED_GT_SOURCES = {"pdf-text-layer", "edited"}
+_GT_TYPE_MAP = {
+    "pdf-text-layer": ("pdf_text_layer", "PDF text layer"),
+    "edited": ("manual_edit", "Manual edit"),
+    "upload": ("txt_upload", "Uploaded .txt"),
+}
 
 _lock = threading.RLock()
 _SAFE = re.compile(r"[^A-Za-z0-9._ ()-]+")
+
+
+def _gt_entry(source: str, updated: float | None = None) -> dict:
+    gt_type, label = _GT_TYPE_MAP.get(source, (source, source))
+    return {"source": source, "type": gt_type, "label": label, "updated": updated or time.time()}
+
+
+def _enrich_gt(entry: dict | None) -> dict | None:
+    if not entry:
+        return None
+    src = entry.get("source", "unknown")
+    gt_type, label = _GT_TYPE_MAP.get(src, (src, src))
+    return {
+        **entry,
+        "type": entry.get("type") or gt_type,
+        "label": entry.get("label") or label,
+    }
 
 
 def _clean_name(name: str) -> str:
@@ -105,7 +128,7 @@ def get(ds_id: str) -> dict:
     meta = _load(ds_id)
     b = _brief(meta)
     b["files"] = [
-        {**f, "name": n, "gt": meta["gt"].get(_stem(n))}
+        {**f, "name": n, "gt": _enrich_gt(meta["gt"].get(_stem(n)))}
         for n, f in sorted(meta["files"].items())
     ]
     b["orphan_gt"] = sorted(s for s in meta["gt"] if s not in {_stem(n) for n in meta["files"]})
@@ -183,16 +206,59 @@ def add_stream(ds_id: str, filename: str, stream) -> dict:
             tmp.unlink()
 
 
-def _commit(ds_id: str, name: str, ext: str, tmp: Path, size: int, source: str) -> dict:
+def add_gt_stream(ds_id: str, filename: str, stream) -> dict:
+    """Save one uploaded .txt ground-truth file matched by filename stem to an existing PDF or image."""
+    try:
+        name = _clean_name(filename)
+    except ValueError as e:
+        return {"name": filename, "status": "rejected", "reason": str(e)}
+    ext = Path(name).suffix.lower()
+    if ext not in document.GT_EXTS:
+        return {"name": name, "status": "rejected", "reason": f"only .txt files are accepted (got {ext or 'none'})"}
+
+    d = _dir(ds_id)
+    tmp = d / f".upload-{uuid.uuid4().hex}"
+    size = 0
+    try:
+        with open(tmp, "wb") as out:
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_FILE_BYTES:
+                    raise ValueError(f"larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
+                out.write(chunk)
+        if size == 0:
+            raise ValueError("empty file")
+        return _commit(ds_id, name, ext, tmp, size, source="upload", require_match=True)
+    except ValueError as e:
+        return {"name": name, "status": "rejected", "reason": str(e)}
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _commit(ds_id: str, name: str, ext: str, tmp: Path, size: int, source: str, require_match: bool = False) -> dict:
     d = _dir(ds_id)
     if ext in document.GT_EXTS:
         stem = _stem(name)
         with _lock:
             meta = _load(ds_id)
+            doc_stems = {_stem(n): n for n in meta["files"]}
+            if require_match and stem not in doc_stems:
+                return {"name": name, "status": "skipped", "reason": "no matching PDF or image file"}
+            existing = meta["gt"].get(stem)
+            if existing and existing.get("source") in PREFERRED_GT_SOURCES:
+                label = _enrich_gt(existing)["label"]
+                return {"name": name, "status": "skipped", "reason": f"existing truth preferred ({label})"}
             os.replace(tmp, d / "gt" / f"{stem}.txt")
-            meta["gt"][stem] = {"source": source, "updated": time.time()}
+            meta["gt"][stem] = _gt_entry(source)
             _save(meta)
-        return {"name": name, "status": "ground_truth"}
+        out = {"name": name, "status": "ground_truth"}
+        if stem in doc_stems:
+            out["matched_file"] = doc_stems[stem]
+        return out
 
     pages = 1
     if ext == ".pdf":
@@ -231,13 +297,18 @@ def get_gt(ds_id: str, stem: str) -> str:
     return (_dir(ds_id) / "gt" / f"{stem}.txt").read_text(encoding="utf-8", errors="replace")
 
 
+def get_gt_meta(ds_id: str, stem: str) -> dict | None:
+    meta = _load(ds_id)
+    return _enrich_gt(meta["gt"].get(stem.lower()))
+
+
 def put_gt(ds_id: str, stem: str, text: str, source: str = "edited") -> None:
     stem = _stem(_clean_name(stem + ".txt"))
     with _lock:
         meta = _load(ds_id)
         p = safe_child(_dir(ds_id) / "gt", f"{stem}.txt")
         p.write_text(text, encoding="utf-8")
-        meta["gt"][stem] = {"source": source, "updated": time.time()}
+        meta["gt"][stem] = _gt_entry(source)
         _save(meta)
 
 
@@ -260,7 +331,8 @@ def gt_from_text_layer(ds_id: str, overwrite: bool = False) -> dict:
         if f["ext"] != "pdf":
             continue
         stem = _stem(name)
-        if stem in meta["gt"] and not overwrite:
+        existing = meta["gt"].get(stem)
+        if existing and existing.get("source") in PREFERRED_GT_SOURCES and not overwrite:
             skipped.append(name)
             continue
         text = document.pdf_text_layer(_dir(ds_id) / "files" / name)

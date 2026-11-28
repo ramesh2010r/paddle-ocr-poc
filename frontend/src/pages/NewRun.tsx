@@ -1,99 +1,36 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
-import ParamPanel from "../components/ParamPanel";
 import { navigate } from "../App";
 import { bytes, load, save } from "../format";
-import type { DatasetBrief, Group, Layout, PanelId, ParamDef, SystemInfo, Values } from "../types";
+import type { DatasetBrief, ParamDef, SystemInfo } from "../types";
+import type { BenchmarkSettings } from "../useSettings";
 
-function defaultsOf(defs: ParamDef[]): Values {
-  return Object.fromEntries(defs.map((d) => [d.key, d.default]));
-}
-
-export default function NewRun({ sys }: { sys: SystemInfo | null }) {
-  const [defs, setDefs] = useState<Record<PanelId, ParamDef[]> | null>(null);
-  const [layout, setLayout] = useState<Layout>({});
-  const [values, setValues] = useState<Record<PanelId, Values>>({ config: {}, testing: {} });
+export default function NewRun({ sys, settings }: { sys: SystemInfo | null; settings: BenchmarkSettings }) {
   const [sets, setSets] = useState<DatasetBrief[]>([]);
   const [dsId, setDsId] = useState<string>(() => load("ocrbench.dataset", ""));
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    Promise.all([
-      api<Record<PanelId, ParamDef[]>>("/params"),
-      api<Layout>("/layout"),
-      api<DatasetBrief[]>("/datasets"),
-    ]).then(([p, l, d]) => {
-      setDefs(p);
-      setLayout(l);
+    api<DatasetBrief[]>("/datasets").then((d) => {
       setSets(d);
-      const known = (panel: PanelId) => {
-        const stored = load<Values>(`ocrbench.values.${panel}`, {});
-        const base = defaultsOf(p[panel]);
-        for (const k of Object.keys(stored)) if (k in base) base[k] = stored[k];
-        return base;
-      };
-      setValues({ config: known("config"), testing: known("testing") });
       setDsId((cur) => (d.some((x) => x.id === cur) ? cur : d[0]?.id ?? ""));
     }).catch((e) => setErr(String(e.message ?? e)));
   }, []);
 
-  const change = (panel: PanelId) => (key: string, v: unknown) => {
-    setValues((all) => {
-      const next = { ...all, [panel]: { ...all[panel], [key]: v } };
-      save(`ocrbench.values.${panel}`, next[panel]);
-      return next;
-    });
-  };
-
-  const move = async (key: string, group: Group) => {
-    setLayout((l) => ({ ...l, [key]: group }));
-    try {
-      setLayout(await api<Layout>("/layout", { method: "PUT", body: { key, group } }));
-    } catch (e) {
-      setErr(`Could not save layout: ${(e as Error).message}`);
-    }
-  };
-
-  const resetLayout = (panel: PanelId) => async () => setLayout(await api<Layout>("/layout/reset", { body: { panel } }));
-  const resetValues = (panel: PanelId) => () => {
-    if (!defs) return;
-    const d = defaultsOf(defs[panel]);
-    save(`ocrbench.values.${panel}`, d);
-    setValues((all) => ({ ...all, [panel]: d }));
-  };
-
-  const cores = sys?.fingerprint.effective_cores ?? 0;
+  const { defs, values, err: settingsErr, sweep, workerCounts, overs } = settings;
   const cfg = values.config;
   const tst = values.testing;
-
-  const sweep = useMemo(() => {
-    const t = String(tst.sweep_workers ?? "").trim();
-    if (!t) return { list: [] as number[], error: "" };
-    const parts = t.split(",").map((s) => s.trim()).filter(Boolean);
-    const list = parts.map(Number);
-    if (list.some((n) => !Number.isInteger(n) || n < 1 || n > 64)) return { list: [], error: "Use whole numbers from 1 to 64, separated by commas." };
-    return { list, error: "" };
-  }, [tst.sweep_workers]);
-
-  const workerCounts = sweep.list.length ? sweep.list : [Number(cfg.workers) || 1];
-  const maxWorkers = Math.max(...workerCounts);
+  const cores = sys?.fingerprint.effective_cores ?? 0;
   const threads = Number(cfg.cpu_threads) || 1;
-  const overs = cores > 0 && maxWorkers * threads > cores;
-
-  const cfgWarn: Record<string, string> = {};
-  if (overs) {
-    const msg = `${maxWorkers} workers × ${threads} threads = ${maxWorkers * threads} threads on ${cores} available cores. Expect contention; throughput may drop.`;
-    cfgWarn.cpu_threads = msg;
-    cfgWarn.workers = msg;
-  }
-  if (sweep.list.length) cfgWarn.workers = `Overridden by the worker sweep (${sweep.list.join(", ")}). ${cfgWarn.workers ?? ""}`;
-  const tstWarn: Record<string, string> = {};
-  if (sweep.error) tstWarn.sweep_workers = sweep.error;
+  const maxWorkers = Math.max(...workerCounts);
 
   const ds = sets.find((d) => d.id === dsId);
   const files = ds ? (Number(tst.max_files) ? Math.min(Number(tst.max_files), ds.file_count) : ds.file_count) : 0;
   const totalFiles = files * (Number(tst.iterations) || 1) * workerCounts.length;
+
+  const changedList = (panelDefs: ParamDef[], vals: Record<string, unknown>) =>
+    panelDefs.filter((d) => vals[d.key] !== undefined && vals[d.key] !== d.default);
 
   const start = async () => {
     setErr("");
@@ -108,7 +45,14 @@ export default function NewRun({ sys }: { sys: SystemInfo | null }) {
     }
   };
 
-  if (!defs) return <div className="page">{err ? <p className="error">{err}</p> : <p className="muted">Loading…</p>}</div>;
+  if (!defs) {
+    const msg = settingsErr || err;
+    return <div className="page">{msg ? <p className="error">{msg}</p> : <p className="muted">Loading…</p>}</div>;
+  }
+
+  const changedCfg = changedList(defs.config, cfg);
+  const changedTst = changedList(defs.testing, tst);
+  const allChanged = [...changedCfg.map((d) => ({ d, v: cfg[d.key] })), ...changedTst.map((d) => ({ d, v: tst[d.key] }))];
 
   return (
     <div className="page">
@@ -144,36 +88,61 @@ export default function NewRun({ sys }: { sys: SystemInfo | null }) {
           {busy ? "Starting…" : "Start benchmark"}
         </button>
       </section>
-      {err && <p className="error">{err}</p>}
+      {(err || settingsErr) && <p className="error">{err || settingsErr}</p>}
+      {sweep.error && (
+        <p className="warn small">
+          Invalid worker sweep in <a href="#/settings">Settings</a>: {sweep.error}
+        </p>
+      )}
+      {overs && (
+        <p className="warn small">
+          {maxWorkers} workers × {threads} threads = {maxWorkers * threads} threads on {cores} available cores. Expect contention; adjust in <a href="#/settings">Settings</a>.
+        </p>
+      )}
 
-      <div className="panels">
-        <ParamPanel
-          panelId="config"
-          title="Configuration"
-          description="How PaddleOCR is run. These settings change processing speed and accuracy."
-          defs={defs.config}
-          layout={layout}
-          values={cfg}
-          onChange={change("config")}
-          onMove={move}
-          onResetLayout={resetLayout("config")}
-          onResetValues={resetValues("config")}
-          warnings={cfgWarn}
-        />
-        <ParamPanel
-          panelId="testing"
-          title="Testing parameters"
-          description="How the benchmark is executed and measured."
-          defs={defs.testing}
-          layout={layout}
-          values={tst}
-          onChange={change("testing")}
-          onMove={move}
-          onResetLayout={resetLayout("testing")}
-          onResetValues={resetValues("testing")}
-          warnings={tstWarn}
-        />
-      </div>
+      <section className="card">
+        <div className="row between wrap" style={{ marginBottom: 12 }}>
+          <div>
+            <h2 style={{ marginBottom: 2 }}>Active settings</h2>
+            <p className="muted small" style={{ margin: 0 }}>
+              Configured in the <a href="#/settings">Settings</a> tab.
+            </p>
+          </div>
+          <a className="button" href="#/settings">Edit in Settings</a>
+        </div>
+        <div className="kpis">
+          <div className="kpi">
+            <div className="kpi-label">Models</div>
+            <div className="kpi-value" style={{ fontSize: 14 }}>{String(cfg.det_model)}</div>
+            <div className="kpi-sub">{String(cfg.rec_model)}</div>
+          </div>
+          <div className="kpi">
+            <div className="kpi-label">Workers × threads</div>
+            <div className="kpi-value">{sweep.list.length ? sweep.list.join(", ") : String(cfg.workers)} × {threads}</div>
+            <div className="kpi-sub">{sweep.list.length ? "Worker sweep" : "Single trial"}</div>
+          </div>
+          <div className="kpi">
+            <div className="kpi-label">Inference engine</div>
+            <div className="kpi-value" style={{ fontSize: 15 }}>{String(cfg.engine)}</div>
+            <div className="kpi-sub">PDF {String(cfg.pdf_dpi)} DPI</div>
+          </div>
+          <div className="kpi">
+            <div className="kpi-label">Execution</div>
+            <div className="kpi-value">{String(tst.iterations)} iter · {String(tst.warmup_runs)} warm-up</div>
+            <div className="kpi-sub">{tst.run_label ? `Label: ${String(tst.run_label)}` : "No run label"}</div>
+          </div>
+        </div>
+        {allChanged.length > 0 && (
+          <div className="row wrap" style={{ marginTop: 12, gap: 6 }}>
+            <span className="muted small">Modified from default:</span>
+            {allChanged.map(({ d, v }) => (
+              <span key={d.key} className="tag">
+                {d.label}: {typeof v === "boolean" ? (v ? "On" : "Off") : String(v)}
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -9,6 +9,7 @@ interface Detail {
   text_pages: (string | null)[];
   text_from_iteration: number;
   ground_truth: string | null;
+  ground_truth_meta?: { source: string; type?: string; label?: string; updated: number } | null;
   dataset_id: string;
 }
 
@@ -86,10 +87,24 @@ export default function RecordViewer({ runId, index, caseInsensitive, onClose }:
                     ? <pre className="text-box">{d.text_pages.map((t, i) => (nPages > 1 ? `── page ${i + 1} ──\n` : "") + (t ?? "")).join("\n\n")}</pre>
                     : <p className="muted small">Text was not stored for this run (turn on "Store recognised text").</p>
                 )}
-                {tab === "gt" && <pre className="text-box">{d?.ground_truth}</pre>}
+                {tab === "gt" && (
+                  <>
+                    {d?.ground_truth_meta && (
+                      <p className="muted small">
+                        Truth type: <span className={`tag ${d.ground_truth_meta.source === "upload" ? "gt-upload" : "ok"}`}>{d.ground_truth_meta.label ?? d.ground_truth_meta.source}</span>
+                      </p>
+                    )}
+                    <pre className="text-box">{d?.ground_truth}</pre>
+                  </>
+                )}
                 {tab === "diff" && diff && (
                   <>
-                    <p className="muted small"><span className="del">struck red</span> = in ground truth but missed or misread; <span className="ins">green</span> = extra or misread in OCR. Whitespace normalised.</p>
+                    <p className="muted small">
+                      {d?.ground_truth_meta && (
+                        <>Truth type: <span className={`tag ${d.ground_truth_meta.source === "upload" ? "gt-upload" : "ok"}`}>{d.ground_truth_meta.label ?? d.ground_truth_meta.source}</span> · </>
+                      )}
+                      <span className="del">struck red</span> = in ground truth but missed or misread; <span className="ins">green</span> = extra or misread in OCR. Whitespace normalised.
+                    </p>
                     <div className="text-box diff">
                       {diff.map((p, i) => <span key={i} className={p.added ? "ins" : p.removed ? "del" : ""}>{p.value}</span>)}
                     </div>

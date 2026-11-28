@@ -51,6 +51,18 @@ export async function uploadFiles(dsId: string, files: File[], signal?: AbortSig
   return handle<UploadTally>(res);
 }
 
+export async function uploadGroundTruth(dsId: string, files: File[], signal?: AbortSignal) {
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f, f.name);
+  const res = await fetch(`/api/datasets/${encodeURIComponent(dsId)}/gt-upload`, {
+    method: "POST",
+    body: fd,
+    credentials: "same-origin",
+    signal,
+  });
+  return handle<UploadTally>(res);
+}
+
 export interface UploadTally {
   added: number;
   ground_truth: number;

@@ -1,17 +1,25 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, setUnauthorizedHandler } from "./api";
 import type { SystemInfo } from "./types";
+import { useSettings } from "./useSettings";
 import Datasets from "./pages/Datasets";
 import NewRun from "./pages/NewRun";
 import Runs from "./pages/Runs";
 import RunDetail from "./pages/RunDetail";
+import Settings from "./pages/Settings";
 
-type Route = { page: "datasets" } | { page: "new" } | { page: "runs" } | { page: "run"; id: string };
+type Route =
+  | { page: "datasets" }
+  | { page: "new" }
+  | { page: "runs" }
+  | { page: "run"; id: string }
+  | { page: "settings" };
 
 function parseHash(): Route {
   const h = window.location.hash.replace(/^#\/?/, "");
   const [a, b] = h.split("/");
   if (a === "datasets") return { page: "datasets" };
+  if (a === "settings") return { page: "settings" };
   if (a === "runs" && b) return { page: "run", id: decodeURIComponent(b) };
   if (a === "runs") return { page: "runs" };
   return { page: "new" };
@@ -24,7 +32,9 @@ export function navigate(path: string) {
 export default function App() {
   const [route, setRoute] = useState<Route>(parseHash);
   const [needLogin, setNeedLogin] = useState(false);
+  const [authed, setAuthed] = useState(false);
   const [sys, setSys] = useState<SystemInfo | null>(null);
+  const settings = useSettings(sys, authed);
 
   useEffect(() => {
     const on = () => setRoute(parseHash());
@@ -32,9 +42,10 @@ export default function App() {
     return () => window.removeEventListener("hashchange", on);
   }, []);
 
-  useEffect(() => setUnauthorizedHandler(() => setNeedLogin(true)), []);
+  useEffect(() => setUnauthorizedHandler(() => { setNeedLogin(true); setAuthed(false); }), []);
 
   const loadSys = useCallback(() => {
+    setAuthed(true);
     api<SystemInfo>("/system").then(setSys).catch(() => undefined);
   }, []);
 
@@ -59,6 +70,7 @@ export default function App() {
           <a className={tab === "new" ? "active" : ""} href="#/new">New benchmark</a>
           <a className={tab === "datasets" ? "active" : ""} href="#/datasets">Datasets</a>
           <a className={tab === "runs" ? "active" : ""} href="#/runs">Results</a>
+          <a className={tab === "settings" ? "active" : ""} href="#/settings">Settings</a>
         </nav>
         {sys && (
           <div className="machine muted small" title={sys.fingerprint.cpu_model}>
@@ -69,9 +81,10 @@ export default function App() {
       </header>
       <main>
         {route.page === "datasets" && <Datasets sys={sys} />}
-        {route.page === "new" && <NewRun sys={sys} />}
+        {route.page === "new" && <NewRun sys={sys} settings={settings} />}
         {route.page === "runs" && <Runs />}
         {route.page === "run" && <RunDetail id={route.id} />}
+        {route.page === "settings" && <Settings settings={settings} />}
       </main>
     </div>
   );
