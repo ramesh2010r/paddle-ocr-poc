@@ -1,0 +1,38 @@
+ABC STORES PVT LTD
+12 MG Road, Bengaluru 560001
+GSTIN: 29ABCDE1234F1Z5
+TAX INVOICE
+Invoice No: INV-1002
+Date: 28/01/2026
+Bill To: Rahul Traders, Indore
+Item Qty Rate Amount
+Hybrid maize seed 4kg 3 120.00 360.00
+Drip irrigation kit 12 250.00 3000.00
+Neem oil 1L 10 499.00 4990.00
+Sprayer pump 16L 20 250.00 5000.00
+Potash 25kg bag 20 120.00 2400.00
+Wheat seed HD-2967 40kg 19 2200.00 41800.00
+Mulching film 400m 6 1350.00 8100.00
+Zinc sulphate 5kg 13 2200.00 28600.00
+Subtotal 94250.00
+GST 18% 16965.00
+Total Amount 111215.00
+Thank you for your business
+GREENFIELD AGRO SUPPLIES
+Plot 7, Sector 18, Gurugram 122015
+GSTIN: 06AAGCG4321K1Z2
+TAX INVOICE
+Invoice No: INV-1003
+Date: 08/10/2026
+Bill To: Rahul Traders, Indore
+Item Qty Rate Amount
+Drip irrigation kit 18 250.00 4500.00
+Neem oil 1L 12 1875.50 22506.00
+Sprayer pump 16L 16 2200.00 35200.00
+Potash 25kg bag 19 120.00 2280.00
+Wheat seed HD-2967 40kg 20 120.00 2400.00
+Mulching film 400m 16 499.00 7984.00
+Subtotal 74870.00
+GST 18% 13476.60
+Total Amount 88346.60
+Thank you for your business

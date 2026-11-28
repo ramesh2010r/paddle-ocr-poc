@@ -1,0 +1,18 @@
+ABC STORES PVT LTD
+12 MG Road, Bengaluru 560001
+GSTIN: 29ABCDE1234F1Z5
+TAX INVOICE
+Invoice No: INV-1004
+Date: 08/05/2026
+Bill To: Rahul Traders, Indore
+Item Qty Rate Amount
+Neem oil 1L 4 2200.00 8800.00
+Sprayer pump 16L 13 1350.00 17550.00
+Potash 25kg bag 5 120.00 600.00
+Wheat seed HD-2967 40kg 3 120.00 360.00
+Mulching film 400m 13 1875.50 24381.50
+Zinc sulphate 5kg 10 120.00 1200.00
+Subtotal 52891.50
+GST 18% 9520.47
+Total Amount 62411.97
+Thank you for your business

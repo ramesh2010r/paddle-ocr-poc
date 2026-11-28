@@ -1,0 +1,12 @@
+# Same PaddlePaddle version on every architecture so results are comparable.
+# 3.2.2 is the newest release with both manylinux x86_64 and aarch64 wheels on PyPI.
+paddlepaddle==3.2.2
+paddleocr==3.7.0
+onnxruntime==1.22.0
+fastapi==0.115.12
+uvicorn==0.34.2
+python-multipart==0.0.20
+pymupdf==1.25.5
+pillow==11.2.1
+psutil==7.0.0
+rapidfuzz==3.13.0

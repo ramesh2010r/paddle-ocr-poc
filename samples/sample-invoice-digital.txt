@@ -1,0 +1,17 @@
+GREENFIELD AGRO SUPPLIES
+Plot 7, Sector 18, Gurugram 122015
+GSTIN: 06AAGCG4321K1Z2
+TAX INVOICE
+Invoice No: INV-1001
+Date: 05/10/2026
+Bill To: Rahul Traders, Indore
+Item Qty Rate Amount
+DAP fertiliser 50kg 3 499.00 1497.00
+Hybrid maize seed 4kg 4 1350.00 5400.00
+Drip irrigation kit 15 1350.00 20250.00
+Neem oil 1L 13 250.00 3250.00
+Sprayer pump 16L 4 1350.00 5400.00
+Subtotal 35797.00
+GST 18% 6443.46
+Total Amount 42240.46
+Thank you for your business

@@ -1,0 +1,32 @@
+services:
+  ocrbench:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
+    image: ocrbench:latest
+    container_name: ocrbench
+    ports:
+      # 127.0.0.1 by default: only this machine can reach the UI.
+      # run.sh --public / run.ps1 -Public switch this to 0.0.0.0 and require ACCESS_TOKEN.
+      - "${BIND_ADDR:-127.0.0.1}:${PORT:-8000}:8000"
+    environment:
+      ACCESS_TOKEN: ${ACCESS_TOKEN:-}
+      HOST_LABEL: ${HOST_LABEL:-}
+      HOST_OS: ${HOST_OS:-}
+      HOST_CPU: ${HOST_CPU:-}
+      MAX_FILE_MB: ${MAX_FILE_MB:-50}
+    volumes:
+      # Named volume: datasets, results and downloaded models. Faster than a
+      # bind mount on macOS/Windows, so file I/O does not skew timings.
+      - ocrbench-data:/data
+      # Optional: put invoice folders here to import them without uploading.
+      - ./import:/data/import:ro
+    # Limit the container to emulate a smaller machine. 0 = no limit.
+    cpus: ${CPU_LIMIT:-0}
+    mem_limit: ${MEM_LIMIT:-0}
+    shm_size: 512m
+    restart: unless-stopped
+
+volumes:
+  ocrbench-data:
