@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, uploadFiles, type UploadTally } from "../api";
+import { api, uploadFiles, uploadGroundTruth, type UploadTally } from "../api";
 import { bytes, date } from "../format";
 import type { Dataset, DatasetBrief, SystemInfo } from "../types";
 
@@ -85,31 +85,21 @@ function DatasetView({ ds, sys, onChange }: { ds: Dataset; sys: SystemInfo | nul
 
   useEffect(() => { api<typeof folders>("/import-folders").then(setFolders).catch(() => undefined); }, []);
 
-  const upload = async (all: File[]) => {
-    const docs = all.filter((f) => DOC_EXT.test(f.name));
-    const gts = all.filter((f) => GT_EXT.test(f.name));
-    const ignored = all.length - docs.length - gts.length;
-    const room = Math.max(0, limit - ds.file_count);
-    const keptDocs = docs.slice(0, room);
-    const files = [...gts, ...keptDocs];
-    const notes = [];
-    if (docs.length > room) notes.push(`${docs.length - room} file(s) not uploaded: the dataset limit is ${limit} files.`);
-    if (ignored) notes.push(`${ignored} file(s) ignored: only PDF, JPG, PNG and .txt ground truth are accepted.`);
-    setNotice(notes.join(" "));
-    if (!files.length) return;
-
-    const tally: UploadTally = { added: 0, ground_truth: 0, skipped: 0, rejected: 0, details: [] };
+  const runBatches = async (
+    items: File[],
+    sender: (batch: File[], signal: AbortSignal) => Promise<UploadTally>,
+    tally: UploadTally,
+    total: number,
+    doneRef: { count: number },
+  ) => {
     const batches: File[][] = [];
-    for (let i = 0; i < files.length; i += BATCH) batches.push(files.slice(i, i + BATCH));
-    let done = 0;
-    setProg({ done, total: files.length, tally });
-    abort.current = new AbortController();
+    for (let i = 0; i < items.length; i += BATCH) batches.push(items.slice(i, i + BATCH));
     let next = 0;
     const workerFn = async () => {
       while (next < batches.length) {
         const b = batches[next++];
         try {
-          const r = await uploadFiles(ds.id, b, abort.current!.signal);
+          const r = await sender(b, abort.current!.signal);
           tally.added += r.added; tally.ground_truth += r.ground_truth;
           tally.skipped += r.skipped; tally.rejected += r.rejected;
           tally.details.push(...r.details);
@@ -118,11 +108,54 @@ function DatasetView({ ds, sys, onChange }: { ds: Dataset; sys: SystemInfo | nul
           tally.rejected += b.length;
           tally.details.push(...b.map((f) => ({ name: f.name, status: "rejected", reason: (e as Error).message })));
         }
-        done += b.length;
-        setProg({ done, total: files.length, tally: { ...tally } });
+        doneRef.count += b.length;
+        setProg({ done: doneRef.count, total, tally: { ...tally } });
       }
     };
     await Promise.all(Array.from({ length: PARALLEL }, workerFn));
+  };
+
+  const upload = async (all: File[]) => {
+    const docs = all.filter((f) => DOC_EXT.test(f.name));
+    const gts = all.filter((f) => GT_EXT.test(f.name));
+    const ignored = all.length - docs.length - gts.length;
+    const room = Math.max(0, limit - ds.file_count);
+    const keptDocs = docs.slice(0, room);
+    const total = keptDocs.length + gts.length;
+    const notes = [];
+    if (docs.length > room) notes.push(`${docs.length - room} file(s) not uploaded: the dataset limit is ${limit} files.`);
+    if (ignored) notes.push(`${ignored} file(s) ignored: only PDF, JPG, PNG and .txt ground truth are accepted.`);
+    setNotice(notes.join(" "));
+    if (!total) return;
+
+    const tally: UploadTally = { added: 0, ground_truth: 0, skipped: 0, rejected: 0, details: [] };
+    const doneRef = { count: 0 };
+    setProg({ done: 0, total, tally });
+    abort.current = new AbortController();
+    // Upload documents first so .txt ground-truth files can match newly added PDFs/images by filename.
+    if (keptDocs.length) {
+      await runBatches(keptDocs, (b, sig) => uploadFiles(ds.id, b, sig), tally, total, doneRef);
+    }
+    if (gts.length && !abort.current.signal.aborted) {
+      await runBatches(gts, (b, sig) => uploadGroundTruth(ds.id, b, sig), tally, total, doneRef);
+    }
+    abort.current = null;
+    await onChange();
+  };
+
+  const uploadGtOnly = async (all: File[]) => {
+    const gts = all.filter((f) => GT_EXT.test(f.name));
+    const ignored = all.length - gts.length;
+    if (!gts.length) {
+      setNotice(ignored ? `${ignored} non-.txt file(s) ignored. Choose .txt files matching PDF or image filenames.` : "");
+      return;
+    }
+    setNotice(ignored ? `${ignored} non-.txt file(s) ignored.` : "");
+    const tally: UploadTally = { added: 0, ground_truth: 0, skipped: 0, rejected: 0, details: [] };
+    const doneRef = { count: 0 };
+    setProg({ done: 0, total: gts.length, tally });
+    abort.current = new AbortController();
+    await runBatches(gts, (b, sig) => uploadGroundTruth(ds.id, b, sig), tally, gts.length, doneRef);
     abort.current = null;
     await onChange();
   };
@@ -203,9 +236,32 @@ function DatasetView({ ds, sys, onChange }: { ds: Dataset; sys: SystemInfo | nul
       {notice && <p className="notice small">{notice}</p>}
 
       <div className="row wrap gap">
-        <button onClick={fromTextLayer} disabled={!ds.files.some((f) => f.ext === "pdf" && !f.gt)}>
+        <button onClick={fromTextLayer} disabled={!ds.files.some((f) => f.ext === "pdf" && (!f.gt || f.gt.source === "upload"))}>
           Create ground truth from PDF text layer
         </button>
+        <label className={`button ${ds.file_count === 0 || uploading ? "disabled" : ""}`} title="Upload .txt files matched by filename to PDF and image files. Existing PDF text layer or manual truth is preferred.">
+          Upload ground truth (.txt)
+          <input
+            type="file"
+            multiple
+            hidden
+            disabled={ds.file_count === 0 || Boolean(uploading)}
+            accept=".txt"
+            onChange={(e) => { uploadGtOnly(Array.from(e.target.files ?? [])); e.target.value = ""; }}
+          />
+        </label>
+        <label className={`button ${ds.file_count === 0 || uploading ? "disabled" : ""}`} title="Choose a folder of .txt ground-truth files matched by filename.">
+          Upload GT folder
+          <input
+            type="file"
+            multiple
+            hidden
+            disabled={ds.file_count === 0 || Boolean(uploading)}
+            // @ts-expect-error non-standard but widely supported
+            webkitdirectory=""
+            onChange={(e) => { uploadGtOnly(Array.from(e.target.files ?? [])); e.target.value = ""; }}
+          />
+        </label>
         {folders.length > 0 && (
           <select defaultValue="" onChange={(e) => { if (e.target.value) importFolder(e.target.value); e.target.value = ""; }}>
             <option value="">Import from server folder…</option>
@@ -220,7 +276,7 @@ function DatasetView({ ds, sys, onChange }: { ds: Dataset; sys: SystemInfo | nul
       </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>File</th><th>Type</th><th className="num">Pages</th><th className="num">Size</th><th>Ground truth</th><th /></tr></thead>
+          <thead><tr><th>File</th><th>Type</th><th className="num">Pages</th><th className="num">Size</th><th>Truth type</th><th /></tr></thead>
           <tbody>
             {shown.slice(0, 500).map((f) => (
               <tr key={f.name}>
@@ -228,7 +284,15 @@ function DatasetView({ ds, sys, onChange }: { ds: Dataset; sys: SystemInfo | nul
                 <td>{f.ext}</td>
                 <td className="num">{f.pages}</td>
                 <td className="num">{bytes(f.size)}</td>
-                <td>{f.gt ? <span className="tag ok">{f.gt.source}</span> : <span className="tag">none</span>}</td>
+                <td>
+                  {f.gt ? (
+                    <span className={`tag ${f.gt.source === "upload" ? "gt-upload" : "ok"}`} title={`Source: ${f.gt.source}`}>
+                      {f.gt.label ?? f.gt.source}
+                    </span>
+                  ) : (
+                    <span className="tag">none</span>
+                  )}
+                </td>
                 <td className="actions">
                   <button className="link" onClick={() => setViewer(f.name)}>{f.gt ? "View / edit" : "Add ground truth"}</button>
                   <button className="link danger-text" onClick={async () => {
@@ -264,7 +328,25 @@ function GtEditor({ ds, name, onClose }: { ds: Dataset; name: string; onClose: (
 
   const saveGt = async () => {
     await api(`/datasets/${encodeURIComponent(ds.id)}/gt/${encodeURIComponent(stem)}`, { method: "PUT", body: { text } });
-    setSaved("Saved.");
+    setSaved("Saved as manual edit.");
+  };
+
+  const deleteGt = async () => {
+    await api(`/datasets/${encodeURIComponent(ds.id)}/gt/${encodeURIComponent(stem)}`, { method: "DELETE" });
+    setText("");
+    setSaved("Ground truth removed.");
+  };
+
+  const uploadSingleTxt = async (f: File) => {
+    const renamed = new File([f], `${stem}.txt`, { type: "text/plain" });
+    const res = await uploadGroundTruth(ds.id, [renamed]);
+    if (res.ground_truth > 0) {
+      setText(await f.text());
+      setSaved("Uploaded .txt ground truth.");
+    } else {
+      const reason = res.details[0]?.reason ?? "skipped";
+      setSaved(`Not applied: ${reason}`);
+    }
   };
 
   return (
@@ -288,9 +370,14 @@ function GtEditor({ ds, name, onClose }: { ds: Dataset; name: string; onClose: (
           <div className="pane">
             <p className="muted small">Ground truth text for the whole document. Line breaks and spacing are normalised before comparison.</p>
             <textarea value={text} onChange={(e) => { setText(e.target.value); setSaved(""); }} spellCheck={false} />
-            <div className="row gap">
+            <div className="row wrap gap">
               <button className="primary" onClick={saveGt}>Save ground truth</button>
-              {file.gt && <span className="muted small">Source: {file.gt.source}</span>}
+              <label className="button">
+                Upload .txt
+                <input type="file" hidden accept=".txt" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadSingleTxt(f); e.target.value = ""; }} />
+              </label>
+              {file.gt && <button className="danger" onClick={deleteGt}>Remove truth</button>}
+              {file.gt && <span className="muted small">Truth type: <strong>{file.gt.label ?? file.gt.source}</strong></span>}
               {saved && <span className="ok-text small">{saved}</span>}
             </div>
           </div>

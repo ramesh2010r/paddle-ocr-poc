@@ -33,7 +33,7 @@ export interface DatasetFile {
   ext: string;
   size: number;
   pages: number;
-  gt: { source: string; updated: number } | null;
+  gt: { source: string; type?: string; label?: string; updated: number } | null;
 }
 
 export interface Dataset extends DatasetBrief {

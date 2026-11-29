@@ -145,6 +145,13 @@ def upload_files(ds_id: str, files: list[UploadFile] = File(...)):
     return datasets.tally(results)
 
 
+@app.post("/api/datasets/{ds_id}/gt-upload")
+def upload_ground_truth(ds_id: str, files: list[UploadFile] = File(...)):
+    _nf(datasets.get, ds_id)
+    results = [datasets.add_gt_stream(ds_id, f.filename or "", f.file) for f in files]
+    return datasets.tally(results)
+
+
 @app.delete("/api/datasets/{ds_id}/files/{name}")
 def delete_file(ds_id: str, name: str):
     _nf(datasets.remove_file, ds_id, name)
@@ -265,8 +272,12 @@ def get_record(run_id: str, index: int):
         raise HTTPException(404, "record not found")
     rec = run.records[index]
     gt = None
+    gt_meta = None
     try:
-        gt = datasets.get_gt(run.full()["dataset_id"], Path(rec["file"]).stem)
+        ds_id = run.full()["dataset_id"]
+        stem = Path(rec["file"]).stem
+        gt = datasets.get_gt(ds_id, stem)
+        gt_meta = datasets.get_gt_meta(ds_id, stem)
     except (KeyError, FileNotFoundError):
         pass
     # Text is only kept for the first iteration; fall back to that record for the same file and trial.
@@ -276,7 +287,7 @@ def get_record(run_id: str, index: int):
                          and any("text" in p for p in r.get("pages", []))), rec)
     return {"record": rec, "text_pages": [p.get("text") for p in text_rec.get("pages", [])],
             "text_from_iteration": text_rec.get("iteration"), "ground_truth": gt,
-            "dataset_id": run.full()["dataset_id"]}
+            "ground_truth_meta": gt_meta, "dataset_id": run.full()["dataset_id"]}
 
 
 @app.post("/api/runs/{run_id}/cancel")
